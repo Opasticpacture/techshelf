@@ -184,6 +184,78 @@ app.get("/api/devices", requireLogin, async (req, res) => {
     res.status(500).json({ error: "Server error." });
   }
 });
+// ---------- Checkout and return ----------
+
+// Turn the :id in the URL into a whole number, or null if it isn't one
+function deviceId(req) {
+  const id = Number(req.params.id);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+// Check out a device: only works if nobody has it and it isn't locked
+app.post("/api/devices/:id/checkout", requireLogin, async (req, res) => {
+  const id = deviceId(req);
+  if (!id) return res.status(400).json({ error: "Invalid device." });
+
+  try {
+    // One statement does the check AND the change together,
+    // so two people can never check out the same device at the same moment
+    const [result] = await pool.execute(
+      "UPDATE devices SET assigned_to = ? WHERE id = ? AND assigned_to IS NULL AND is_locked = FALSE",
+      [req.user.id, id]
+    );
+    if (result.affectedRows === 1) return res.json({ message: "Device checked out to you." });
+
+    // Nothing changed, so find out why
+    const [rows] = await pool.execute("SELECT assigned_to, is_locked FROM devices WHERE id = ?", [id]);
+    if (!rows[0]) return res.status(404).json({ error: "Device not found." });
+    if (rows[0].is_locked) return res.status(409).json({ error: "This device is locked." });
+    return res.status(409).json({ error: "This device is already checked out." });
+  } catch (err) {
+    console.error(err.code, err.message);
+    res.status(500).json({ error: "Server error." });
+  }
+});
+
+// Return a device: only the person who has it can return it, and not while it's locked
+app.post("/api/devices/:id/return", requireLogin, async (req, res) => {
+  const id = deviceId(req);
+  if (!id) return res.status(400).json({ error: "Invalid device." });
+
+  try {
+    const [result] = await pool.execute(
+      "UPDATE devices SET assigned_to = NULL WHERE id = ? AND assigned_to = ? AND is_locked = FALSE",
+      [id, req.user.id]
+    );
+    if (result.affectedRows === 1) return res.json({ message: "Device returned." });
+
+    const [rows] = await pool.execute("SELECT assigned_to, is_locked FROM devices WHERE id = ?", [id]);
+    if (!rows[0]) return res.status(404).json({ error: "Device not found." });
+    if (rows[0].is_locked) return res.status(409).json({ error: "This device is locked." });
+    return res.status(403).json({ error: "You can only return devices checked out to you." });
+  } catch (err) {
+    console.error(err.code, err.message);
+    res.status(500).json({ error: "Server error." });
+  }
+});
+
+// The logged-in user's own devices (for the Profile page)
+app.get("/api/my-devices", requireLogin, async (req, res) => {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT id, name, type, serial_number,
+              CASE WHEN is_locked THEN 'Locked' ELSE 'Checked out' END AS status
+         FROM devices
+        WHERE assigned_to = ?
+        ORDER BY name, serial_number`,
+      [req.user.id]
+    );
+    res.json({ devices: rows });
+  } catch (err) {
+    console.error(err.code, err.message);
+    res.status(500).json({ error: "Server error." });
+  }
+});
 app.use((req, res) => res.status(404).json({ error: "Not found." }));
 
 // Error handler: return a short JSON error instead of a stack trace,
