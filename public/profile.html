@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TechShelf | Profile</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <nav class="navbar">
+    <a href="index.html" class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Tech<span class="shelf">Shelf</span></span>
+    </a>
+    <ul class="nav-links">
+      <li><a href="index.html">Home</a></li>
+      <li><a href="devices.html">Devices</a></li>
+      <li><a href="profile.html" class="active">Profile</a></li>
+    </ul>
+    <div class="nav-user">
+      <span id="welcome-user">Welcome</span>
+      <a href="login.html" class="btn-outline" id="logout-link">Log Out</a>
+    </div>
+  </nav>
+
+  <main class="devices-wrap">
+    <h1>My Profile</h1>
+
+    <div class="account-card">
+      <p><strong>Name:</strong> <span id="acct-name"></span></p>
+      <p><strong>Username:</strong> <span id="acct-username"></span></p>
+      <p><strong>Role:</strong> <span id="acct-role"></span></p>
+    </div>
+
+    <h2>My Devices</h2>
+    <p id="profile-status" class="search-status"></p>
+
+    <div class="table-wrap">
+      <table class="device-table">
+        <thead>
+          <tr><th>Name</th><th>Type</th><th>Serial number</th><th>Status</th><th>Action</th></tr>
+        </thead>
+        <tbody id="my-device-rows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <span>&copy; 2026 TechShelf. All rights reserved.</span>
+  </footer>
+
+  <script src="js/auth.js"></script>
+  <script src="js/profile.js"></script>
+</body>
+</html>

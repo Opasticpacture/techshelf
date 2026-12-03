@@ -284,3 +284,9 @@ a:hover { text-decoration: underline; }
 .badge.checked-out { background: #fef3c7; color: #92400e; }
 .badge.locked { background: #fee2e2; color: #991b1b; }
 @media (max-width: 600px) { .devices-wrap { padding: 0 16px; } }
+
+/* Table buttons and Profile page */
+.btn-small { background: var(--blue); color: #fff; border: none; padding: 6px 14px; border-radius: 6px; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.btn-small:hover { background: var(--blue-dark); }
+.account-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px; margin-bottom: 28px; display: grid; gap: 8px; }
+.devices-wrap h2 { color: var(--navy); font-size: 1.2rem; margin-bottom: 4px; }
