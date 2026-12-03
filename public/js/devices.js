@@ -46,7 +46,41 @@
       badge.textContent = d.mine ? d.status + " (you)" : d.status;
       statusCell.appendChild(badge);
       row.appendChild(statusCell);
+
+      // Action button: check out if available, return if it's mine (and not locked)
+      const actionCell = document.createElement("td");
+      if (d.status === "Available") {
+        actionCell.appendChild(makeButton("Check out", () => act(d.id, "checkout")));
+      } else if (d.mine && d.status === "Checked out") {
+        actionCell.appendChild(makeButton("Return", () => act(d.id, "return")));
+      }
+      row.appendChild(actionCell);
       rows.appendChild(row);
+    }
+  }
+
+  function makeButton(label, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn-small";
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  // Send "checkout" or "return" for one device, then refresh the table
+  async function act(id, action) {
+    try {
+      const res = await fetch(`/api/devices/${id}/${action}`, { method: "POST" });
+      if (res.status === 401) {
+        window.location.replace("login.html");
+        return;
+      }
+      const body = await res.json();
+      await search(); // reload so the new status shows
+      status.textContent = body.message || body.error;
+    } catch {
+      status.textContent = "Can't reach the server.";
     }
   }
 
