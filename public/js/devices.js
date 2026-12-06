@@ -23,14 +23,15 @@
         status.textContent = body.error || "Search failed.";
         return;
       }
-      show(body.devices);
+      show(body.devices, body.isAdmin);
     } catch {
       status.textContent = "Can't reach the server.";
     }
   }
 
-  function show(devices) {
+  function show(devices, isAdmin) {
     rows.textContent = ""; // clear old results
+    document.getElementById("assigned-col").hidden = !isAdmin; // only admins see "Assigned to"
     status.textContent = devices.length + (devices.length === 1 ? " device found" : " devices found");
 
     for (const d of devices) {
@@ -47,12 +48,30 @@
       statusCell.appendChild(badge);
       row.appendChild(statusCell);
 
-      // Action button: check out if available, return if it's mine (and not locked)
+      // Admins also see who has each device
+      if (isAdmin) {
+        const assignedCell = document.createElement("td");
+        assignedCell.textContent = d.assigned_username || "";
+        row.appendChild(assignedCell);
+      }
+
+      // Action buttons: check out if available, return if it's mine (and not locked)
       const actionCell = document.createElement("td");
       if (d.status === "Available") {
         actionCell.appendChild(makeButton("Check out", () => act(d.id, "checkout")));
       } else if (d.mine && d.status === "Checked out") {
         actionCell.appendChild(makeButton("Return", () => act(d.id, "return")));
+      }
+      // Admin buttons: lock/unlock any device, take back any device
+      if (isAdmin) {
+        if (d.status === "Locked") {
+          actionCell.appendChild(makeButton("Unlock", () => act(d.id, "unlock", true)));
+        } else {
+          actionCell.appendChild(makeButton("Lock", () => act(d.id, "lock", true)));
+        }
+        if (d.assigned_username) {
+          actionCell.appendChild(makeButton("Force return", () => act(d.id, "return", true)));
+        }
       }
       row.appendChild(actionCell);
       rows.appendChild(row);
@@ -68,10 +87,12 @@
     return button;
   }
 
-  // Send "checkout" or "return" for one device, then refresh the table
-  async function act(id, action) {
+  // Send an action for one device, then refresh the table.
+  // Admin actions go to /api/admin/..., where the server checks the role again.
+  async function act(id, action, admin = false) {
+    const url = admin ? `/api/admin/devices/${id}/${action}` : `/api/devices/${id}/${action}`;
     try {
-      const res = await fetch(`/api/devices/${id}/${action}`, { method: "POST" });
+      const res = await fetch(url, { method: "POST" });
       if (res.status === 401) {
         window.location.replace("login.html");
         return;
