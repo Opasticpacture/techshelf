@@ -47,6 +47,36 @@ async function verifyPassword(password, stored) {
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,50}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// ---------- MFA (authenticator app codes, TOTP) ----------
+// The server and the phone app share a secret key. Every 30 seconds both of them
+// turn (secret + current time) into a 6-digit code. If the codes match, the user has the phone.
+
+// Turn the secret into Base32 letters (A-Z, 2-7), the format authenticator apps expect
+function toBase32(buffer) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const byte of buffer) bits += byte.toString(2).padStart(8, "0");
+  let out = "";
+  for (let i = 0; i < bits.length; i += 5) out += alphabet[parseInt(bits.slice(i, i + 5).padEnd(5, "0"), 2)];
+  return out;
+}
+
+// The 6-digit code for one 30-second time step (the standard TOTP formula, RFC 6238)
+function totpCode(secretHex, step) {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const hmac = crypto.createHmac("sha1", Buffer.from(secretHex, "hex")).update(counter).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const number = hmac.readUInt32BE(offset) & 0x7fffffff;
+  return String(number % 1000000).padStart(6, "0");
+}
+
+// Accept the code for now, 30 seconds ago, or 30 seconds ahead (small clock differences)
+function verifyTotp(secretHex, code) {
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) return false;
+  const step = Math.floor(Date.now() / 1000 / 30);
+  return [-1, 0, 1].some((w) => totpCode(secretHex, step + w) === code);
+}
 // ---------- Sessions ----------
 // After login the server creates a random session ID, saves it in the sessions table,
 // and gives it to the browser in a cookie. Each later request sends the cookie back,
@@ -65,7 +95,7 @@ async function requireLogin(req, res, next) {
   if (!sid) return res.status(401).json({ error: "Please log in." });
   try {
     const [rows] = await pool.execute(
-      `SELECT u.id, u.username, u.full_name, u.role
+      `SELECT u.id, u.username, u.full_name, u.role, u.mfa_enabled
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.id = ? AND s.expires_at > NOW()`,
       [sid]
@@ -112,14 +142,14 @@ app.post("/api/register", async (req, res) => {
 });
 
 app.post("/api/login", async (req, res) => {
-  const { identifier, password } = req.body || {};
+  const { identifier, password, code } = req.body || {};
 
   if (typeof identifier !== "string" || typeof password !== "string" || !identifier || !password)
     return res.status(400).json({ error: "Username/email and password are required." });
 
   try {
     const [rows] = await pool.execute(
-      "SELECT id, username, role, password_hash FROM users WHERE username = ? OR email = ? LIMIT 1",
+      "SELECT id, username, role, password_hash, mfa_enabled, totp_secret FROM users WHERE username = ? OR email = ? LIMIT 1",
       [identifier, identifier.toLowerCase()]
     );
     const user = rows[0];
@@ -128,6 +158,15 @@ app.post("/api/login", async (req, res) => {
     if (!user || !(await verifyPassword(password, user.password_hash)))
       return res.status(401).json({ error: "Invalid username/email or password." });
 
+    // MFA: if this user turned it on, the password alone is not enough
+    if (user.mfa_enabled) {
+      if (!code)
+        return res.status(401).json({ mfaRequired: true, error: "Enter the 6-digit code from your authenticator app." });
+      if (!verifyTotp(user.totp_secret, code))
+        return res.status(401).json({ mfaRequired: true, error: "Wrong code. Try again." });
+    }
+
+    // Password (and code, if MFA is on) are correct: create the session
     const sid = crypto.randomBytes(32).toString("hex"); // 64 random hex characters
     await pool.execute(
       `INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, NOW() + INTERVAL ${SESSION_HOURS} HOUR)`,
@@ -154,6 +193,36 @@ app.post("/api/logout", async (req, res) => {
     if (sid) await pool.execute("DELETE FROM sessions WHERE id = ?", [sid]);
     res.setHeader("Set-Cookie", "sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
     res.json({ message: "Logged out." });
+  } catch (err) {
+    console.error(err.code, err.message);
+    res.status(500).json({ error: "Server error." });
+  }
+});
+// ---------- MFA setup (Profile page) ----------
+
+// Step 1: make a new secret key for this user and show it once, so they can add it to their app.
+// MFA is NOT on yet; it only turns on after they prove the app works (step 2).
+app.post("/api/mfa/setup", requireLogin, async (req, res) => {
+  if (req.user.mfa_enabled) return res.status(409).json({ error: "MFA is already on." });
+  try {
+    const secret = crypto.randomBytes(20); // 160-bit random secret
+    await pool.execute("UPDATE users SET totp_secret = ? WHERE id = ?", [secret.toString("hex"), req.user.id]);
+    res.json({ secret: toBase32(secret) });
+  } catch (err) {
+    console.error(err.code, err.message);
+    res.status(500).json({ error: "Server error." });
+  }
+});
+
+// Step 2: the user types the code their app shows. If it matches, MFA turns on.
+app.post("/api/mfa/enable", requireLogin, async (req, res) => {
+  const { code } = req.body || {};
+  try {
+    const [rows] = await pool.execute("SELECT totp_secret FROM users WHERE id = ?", [req.user.id]);
+    if (!rows[0] || !rows[0].totp_secret) return res.status(400).json({ error: "Start setup first." });
+    if (!verifyTotp(rows[0].totp_secret, code)) return res.status(400).json({ error: "Wrong code. Try again." });
+    await pool.execute("UPDATE users SET mfa_enabled = TRUE WHERE id = ?", [req.user.id]);
+    res.json({ message: "MFA is on. You'll need a code every time you log in." });
   } catch (err) {
     console.error(err.code, err.message);
     res.status(500).json({ error: "Server error." });
