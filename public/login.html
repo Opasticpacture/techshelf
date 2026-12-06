@@ -40,6 +40,11 @@
           <a href="#">Forgot Password?</a>
         </div>
 
+	<div id="mfa-field" hidden>
+ 	  <label for="code">Authenticator code</label>
+  	  <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+	</div>
+
 	<p id="form-message" class="form-message" role="alert"></p>
         <button type="submit" class="btn-primary">Log In</button>
       </form>

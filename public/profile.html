@@ -31,7 +31,18 @@
       <p><strong>Username:</strong> <span id="acct-username"></span></p>
       <p><strong>Role:</strong> <span id="acct-role"></span></p>
     </div>
-
+    <h2>Two-factor authentication (MFA)</h2>
+    <div class="account-card">
+      <p id="mfa-status"></p>
+      <button type="button" class="btn-small" id="mfa-setup-btn" hidden>Set up MFA</button>
+      <div id="mfa-setup" hidden>
+        <p>1. In Google Authenticator or Microsoft Authenticator, choose <strong>Enter a setup key</strong> (time based) and type this key:</p>
+        <p><code id="mfa-secret"></code></p>
+        <p>2. Type the 6-digit code the app shows:</p>
+        <input type="text" id="mfa-code" inputmode="numeric" maxlength="6" placeholder="6-digit code">
+        <button type="button" class="btn-small" id="mfa-enable-btn">Turn on</button>
+      </div>
+    </div>
     <h2>My Devices</h2>
     <p id="profile-status" class="search-status"></p>
 

@@ -64,7 +64,13 @@
       });
       const body = await res.json().catch(() => ({}));
 
-      if (!res.ok) {
+            if (!res.ok) {
+        // MFA is on for this account: show the code box and ask for the code
+        if (body.mfaRequired) {
+          const mfaField = document.getElementById("mfa-field");
+          mfaField.hidden = false;
+          document.getElementById("code").focus();
+        }
         show(body.error || "Something went wrong. Try again.", false);
         return;
       }
