@@ -78,7 +78,11 @@ async function requireLogin(req, res, next) {
     res.status(500).json({ error: "Server error." });
   }
 }
-
+// Middleware: only lets admins through. Always used after requireLogin.
+function requireAdmin(req, res, next) {
+  if (req.user.role !== "admin") return res.status(403).json({ error: "Admins only." });
+  next();
+}
 app.post("/api/register", async (req, res) => {
   const { fullname, email, username, password } = req.body || {};
 
@@ -167,24 +171,32 @@ app.get("/api/devices", requireLogin, async (req, res) => {
   try {
     // Parameterized query again: the search text is data, never part of the SQL
     const [rows] = await pool.execute(
-      `SELECT id, name, type, serial_number,
-              CASE WHEN is_locked THEN 'Locked'
-                   WHEN assigned_to IS NULL THEN 'Available'
+      `SELECT d.id, d.name, d.type, d.serial_number,
+              CASE WHEN d.is_locked THEN 'Locked'
+                   WHEN d.assigned_to IS NULL THEN 'Available'
                    ELSE 'Checked out' END AS status,
-              (assigned_to = ?) AS mine
-         FROM devices
-        WHERE (name LIKE ? OR serial_number LIKE ?)
-          AND (? = '' OR type = ?)
-        ORDER BY name, serial_number`,
+              (d.assigned_to = ?) AS mine,
+              u.username AS assigned_username
+         FROM devices d
+         LEFT JOIN users u ON u.id = d.assigned_to
+        WHERE (d.name LIKE ? OR d.serial_number LIKE ?)
+          AND (? = '' OR d.type = ?)
+        ORDER BY d.name, d.serial_number`,
       [req.user.id, `%${search}%`, `%${search}%`, type, type]
     );
-    res.json({ devices: rows.map((d) => ({ ...d, mine: d.mine === 1 })) });
+    const isAdmin = req.user.role === "admin";
+    const devices = rows.map((d) => ({
+      ...d,
+      mine: d.mine === 1,
+      // Only admins are told WHO has each device
+      assigned_username: isAdmin ? d.assigned_username : undefined,
+    }));
+    res.json({ devices, isAdmin });
   } catch (err) {
     console.error(err.code, err.message);
     res.status(500).json({ error: "Server error." });
   }
-});
-// ---------- Checkout and return ----------
+});// ---------- Checkout and return ----------
 
 // Turn the :id in the URL into a whole number, or null if it isn't one
 function deviceId(req) {
@@ -251,6 +263,44 @@ app.get("/api/my-devices", requireLogin, async (req, res) => {
       [req.user.id]
     );
     res.json({ devices: rows });
+  } catch (err) {
+    console.error(err.code, err.message);
+    res.status(500).json({ error: "Server error." });
+  }
+});
+// ---------- Admin: manage every device ----------
+
+// Remote lock: nobody can check out or return the device until an admin unlocks it,
+// including the person who has it
+app.post("/api/admin/devices/:id/lock", requireLogin, requireAdmin, async (req, res) => {
+  await setLock(req, res, true);
+});
+
+app.post("/api/admin/devices/:id/unlock", requireLogin, requireAdmin, async (req, res) => {
+  await setLock(req, res, false);
+});
+
+async function setLock(req, res, locked) {
+  const id = deviceId(req);
+  if (!id) return res.status(400).json({ error: "Invalid device." });
+  try {
+    const [result] = await pool.execute("UPDATE devices SET is_locked = ? WHERE id = ?", [locked, id]);
+    if (result.affectedRows === 0) return res.status(404).json({ error: "Device not found." });
+    res.json({ message: locked ? "Device locked." : "Device unlocked." });
+  } catch (err) {
+    console.error(err.code, err.message);
+    res.status(500).json({ error: "Server error." });
+  }
+}
+
+// Admin can take any device back from whoever has it
+app.post("/api/admin/devices/:id/return", requireLogin, requireAdmin, async (req, res) => {
+  const id = deviceId(req);
+  if (!id) return res.status(400).json({ error: "Invalid device." });
+  try {
+    const [result] = await pool.execute("UPDATE devices SET assigned_to = NULL WHERE id = ?", [id]);
+    if (result.affectedRows === 0) return res.status(404).json({ error: "Device not found." });
+    res.json({ message: "Device returned by admin." });
   } catch (err) {
     console.error(err.code, err.message);
     res.status(500).json({ error: "Server error." });
